@@ -21,20 +21,27 @@ class BlocksActivity : AppCompatActivity() {
     // True while the system file picker is open, so leaving this screen doesn't close it.
     private var picking = false
 
-    // Lets the user pick a folder and saves the bundled adb script there.
+    // Lets the user pick a folder and saves one of the bundled scripts there.
+    private var pendingAsset = "setup-mdm.bat"
     private val saveScript = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         picking = false
         if (uri == null) return@registerForActivityResult
         try {
-            assets.open("setup-mdm.bat").use { input ->
+            assets.open(pendingAsset).use { input ->
                 contentResolver.openOutputStream(uri)?.use { out -> input.copyTo(out) }
             }
             Toast.makeText(this, "הסקריפט נשמר", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "השמירה נכשלה: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun saveAsset(assetName: String) {
+        pendingAsset = assetName
+        picking = true
+        saveScript.launch(assetName)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,11 +99,21 @@ class BlocksActivity : AppCompatActivity() {
         })
 
         root.addView(Button(this).apply {
-            text = "שמור סקריפט הפעלה (ADB) לתיקייה"
+            text = "עריכת APK (הסרת אייקון)"
             setOnClickListener {
                 picking = true
-                saveScript.launch("setup-mdm.bat")
+                startActivity(android.content.Intent(this@BlocksActivity, ApkEditorActivity::class.java))
             }
+        })
+
+        root.addView(Button(this).apply {
+            text = "שמור סקריפט הפעלת MDM (ADB) לתיקייה"
+            setOnClickListener { saveAsset("setup-mdm.bat") }
+        })
+
+        root.addView(Button(this).apply {
+            text = "שמור סקריפט חתימת APK ערוך לתיקייה"
+            setOnClickListener { saveAsset("sign-edited-apk.bat") }
         })
 
         root.addView(Button(this).apply {
@@ -150,6 +167,9 @@ class BlocksActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Returning from the file picker or the APK editor screen: this screen
+        // is genuinely back in front, so a later onStop should close the chain again.
+        picking = false
         refresh()
     }
 
