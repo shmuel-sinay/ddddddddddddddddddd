@@ -2,12 +2,14 @@ package com.hebron.preloadviewer
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -15,6 +17,48 @@ import androidx.appcompat.app.AppCompatActivity
  * with a launcher icon) so the user can drill into ActivityListActivity.
  */
 class AppListActivity : AppCompatActivity() {
+
+    // True while moving to our own sub-screen (so we must stay alive).
+    private var navigatingInside = false
+
+    /**
+     * The app's "main screen" even if it has no launcher icon:
+     * 1. the normal launcher activity, else
+     * 2. any activity with action MAIN (the launcher category may have been removed), else
+     * 3. the first activity another app is allowed to start.
+     */
+    private fun findMainIntent(pkg: String): Intent? {
+        packageManager.getLaunchIntentForPackage(pkg)?.let { return it }
+
+        val main = packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).setPackage(pkg), 0
+        ).firstOrNull { it.activityInfo.exported && it.activityInfo.enabled }
+        if (main != null) {
+            return Intent(Intent.ACTION_MAIN).setClassName(pkg, main.activityInfo.name)
+        }
+
+        val first = try {
+            packageManager.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES).activities
+                ?.firstOrNull { it.exported && it.enabled && it.permission == null }
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+        return first?.let { Intent().setClassName(pkg, it.name) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        navigatingInside = false
+    }
+
+    /**
+     * Leaving to another app / home / recents closes this hidden screen, so
+     * re-entering the app lands on the main screen instead of this one.
+     */
+    override fun onStop() {
+        super.onStop()
+        if (!navigatingInside && !isChangingConfigurations) finishAffinity()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +68,12 @@ class AppListActivity : AppCompatActivity() {
         val headerCount = findViewById<TextView>(R.id.headerCount)
         val listContainer = findViewById<LinearLayout>(R.id.listContainer)
         headerTitle.text = "מפעיל פעילויות"
+        // Hidden: long-press this title to manage the blocks / MDM.
+        headerTitle.setOnLongClickListener {
+            navigatingInside = true
+            startActivity(Intent(this, BlocksActivity::class.java))
+            true
+        }
 
         val pm = packageManager
         val packages = pm.getInstalledApplications(0)
@@ -47,11 +97,28 @@ class AppListActivity : AppCompatActivity() {
             subtitle.text = appInfo.packageName
             icon.setImageDrawable(appInfo.loadIcon(pm))
 
+            // Short press: open the app's main screen.
             row.setOnClickListener {
+                val launch = findMainIntent(appInfo.packageName)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(launch)
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "שגיאה בהפעלה: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(this, "לא נמצא מסך שניתן לפתוח באפליקציה הזו", Toast.LENGTH_LONG).show()
+                }
+            }
+            // Long press: list all of the app's openable sub-screens.
+            row.setOnLongClickListener {
+                navigatingInside = true
                 startActivity(
                     Intent(this, ActivityListActivity::class.java)
                         .putExtra(ActivityListActivity.EXTRA_PACKAGE, appInfo.packageName)
                 )
+                true
             }
             listContainer.addView(row)
 
