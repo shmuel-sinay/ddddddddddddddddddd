@@ -112,11 +112,6 @@ class BlocksActivity : AppCompatActivity() {
         })
 
         root.addView(Button(this).apply {
-            text = "שמור סקריפט חתימת APK ערוך לתיקייה"
-            setOnClickListener { saveAsset("sign-edited-apk.bat") }
-        })
-
-        root.addView(Button(this).apply {
             text = "בטל MDM לגמרי"
             setOnClickListener {
                 AlertDialog.Builder(this@BlocksActivity)

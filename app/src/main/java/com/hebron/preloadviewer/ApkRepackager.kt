@@ -9,9 +9,9 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Copies every entry of an APK into a new one, replacing AndroidManifest.xml
- * and dropping any existing signature (META-INF/*.SF, *.RSA/.DSA/.EC and
- * MANIFEST.MF), since the manifest changed and the old signature no longer
- * matches it.
+ * and dropping any existing signature files under META-INF (the old
+ * MANIFEST.MF, and any .SF, .RSA, .DSA or .EC file), since the manifest
+ * changed and the old signature no longer matches it.
  *
  * The output is UNSIGNED and not necessarily byte-aligned the way `zipalign`
  * would leave it — on a modern device it must still be run through

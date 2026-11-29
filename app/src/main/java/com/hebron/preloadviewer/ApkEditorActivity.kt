@@ -14,19 +14,17 @@ import java.util.zip.ZipFile
 /**
  * Hidden "עריכת APK" screen: pick an .apk file, remove its launcher icon
  * (every <category android:name="android.intent.category.LAUNCHER"/>
- * element in its manifest) and save the result.
+ * element in its manifest), then align and sign the result with a key kept
+ * on this device (AndroidKeyStore) — entirely on-device, no computer needed.
  *
- * The saved file is UNSIGNED. Editing the manifest invalidates whatever
- * signature the original APK had, and Android refuses to install an APK
- * whose signature doesn't match its contents. The bundled PC script
- * (tools/sign-edited-apk.bat) aligns and signs it with the official
- * `zipalign` / `apksigner` tools, which this app does not reimplement.
+ * The produced APK is signed with a NEW key generated the first time this
+ * screen is used (not the original app's key), so it installs as a fresh
+ * app, side by side with — not updating — the original.
  */
 class ApkEditorActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
     private lateinit var pickButton: Button
-    private var pickedApk: File? = null
     private var producedApk: File? = null
     private var picking = false
 
@@ -42,7 +40,7 @@ class ApkEditorActivity : AppCompatActivity() {
         if (uri == null || produced == null) return@registerForActivityResult
         try {
             contentResolver.openOutputStream(uri)?.use { out -> produced.inputStream().use { it.copyTo(out) } }
-            status.text = "נשמר. הקובץ לא חתום — יש לחתום אותו לפני ההתקנה (ראו sign-edited-apk.bat)."
+            status.text = "נשמר. מוכן להתקנה (חתום ומיושר)."
             Toast.makeText(this, "נשמר", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             status.text = "השמירה נכשלה: ${e.message}"
@@ -67,9 +65,10 @@ class ApkEditorActivity : AppCompatActivity() {
         })
 
         root.addView(TextView(this).apply {
-            text = "בוחרים קובץ APK, האפליקציה מסירה ממנו את אייקון הלאנצ'ר ושומרים את הקובץ. " +
-                "הקובץ שנשמר אינו חתום ולכן אי אפשר להתקין אותו ישירות — צריך להריץ עליו את " +
-                "הסקריפט sign-edited-apk.bat במחשב (מיישר וחותם עם הכלים הרשמיים של גוגל)."
+            text = "בוחרים קובץ APK, האפליקציה מסירה ממנו את אייקון הלאנצ'ר, מיישרת וחותמת " +
+                "אותו מחדש במפתח ששמור במכשיר הזה (לא במפתח של האפליקציה המקורית) — " +
+                "ושומרים את הקובץ המוכן להתקנה. הכול קורה כאן, בלי מחשב. " +
+                "מכיוון שהחתימה שונה מהמקורית, ההתקנה תהיה כאפליקציה נפרדת, לא עדכון."
             textSize = 13f
             setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
         })
@@ -102,22 +101,27 @@ class ApkEditorActivity : AppCompatActivity() {
                     val e = zf.getEntry("AndroidManifest.xml") ?: throw Exception("לא נמצא AndroidManifest.xml בקובץ")
                     zf.getInputStream(e).readBytes()
                 }
-
                 val edited = ManifestEditor.removeLauncherIcon(manifestBytes)
 
-                val output = File.createTempFile("edited", ".apk", cacheDir)
+                runOnUiThread { status.text = "האייקון הוסר. חותם..." }
+
+                val unsigned = File.createTempFile("unsigned", ".apk", cacheDir)
                 input.inputStream().use { ins ->
-                    output.outputStream().use { outs ->
-                        ApkRepackager.rewriteManifestAndStripSignature(ins, outs, edited)
-                    }
+                    unsigned.outputStream().use { outs -> ApkRepackager.rewriteManifestAndStripSignature(ins, outs, edited) }
                 }
-                pickedApk = input
-                producedApk = output
+
+                val aligned = File.createTempFile("aligned", ".apk", cacheDir)
+                unsigned.inputStream().use { ins -> aligned.outputStream().use { outs -> ApkZipAligner.align(ins, outs) } }
+
+                val signed = File.createTempFile("signed", ".apk", cacheDir)
+                ApkV2Signer.sign(aligned, signed, SigningKey.privateKey(), SigningKey.certificate())
+
+                producedApk = signed
 
                 runOnUiThread {
-                    status.text = "האייקון הוסר. בוחרים היכן לשמור את הקובץ (לא חתום)..."
+                    status.text = "מוכן. בוחרים היכן לשמור את הקובץ החתום..."
                     picking = true
-                    saveApk.launch("no-icon.apk")
+                    saveApk.launch("no-icon-signed.apk")
                 }
             } catch (e: ManifestEditor.NoLauncherIconFoundException) {
                 runOnUiThread { status.text = "לא נמצא אייקון לאנצ'ר בקובץ הזה (ייתכן שכבר הוסר)" }
